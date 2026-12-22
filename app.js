@@ -74,14 +74,26 @@ function animalOf(email) {
   for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
   return ANIMALS[h % ANIMALS.length];
 }
-function avatarKey() { return 'avatar:' + ((USER && USER.email) || 'demo'); }
+// ---- 頭像:跟著帳號存在後端,同旅程的人也看得到 ----
+// 值的格式:'preset:檔名'(web/avatars/ 裡的預設圖)、雲端硬碟檔案 ID(自己上傳的)、data:(本機示範)
+let AVATAR_OF = {};   // email(小寫)→ 頭像;登入時由後端帶回自己和旅伴的
+const avatarVal = (email) => AVATAR_OF[String(email || '').toLowerCase()] || '';
+function avatarUrl(v) {
+  if (v.indexOf('preset:') === 0) return AVATAR_DIR + v.slice(7);
+  return v.indexOf('data:') === 0 ? v : `https://drive.google.com/thumbnail?id=${encodeURIComponent(v)}&sz=w256`;
+}
+// 名字旁邊的小頭像(HTML);沒設定或圖片載入失敗就用小動物
+function avatarTag(email) {
+  const v = avatarVal(email), pet = animalOf(email);
+  return v ? `<img src="${esc(avatarUrl(v))}" alt="" onerror="this.replaceWith('${pet}')" style="width:1.6em;height:1.6em;border-radius:50%;object-fit:cover;vertical-align:-.4em"/>` : pet;
+}
+const canSetAvatar = () => DEV || homeTrips().length > 0;   // 有旅程的人才能換(後端也會驗證)
 function applyAvatar() {
-  const img = $('#avatar-img'), ph = $('#avatar-ph');
-  ph.textContent = animalOf((USER && USER.email) || 'demo');   // 沒選頭像時,顯示自己帳號的小動物
-  const f = LS.getItem(avatarKey());
-  if (f) {
+  const img = $('#avatar-img'), ph = $('#avatar-ph'), em = (USER && USER.email) || 'demo', v = avatarVal(em);
+  ph.textContent = animalOf(em);   // 沒選頭像時,顯示自己帳號的小動物
+  if (v) {
     img.onerror = () => { img.hidden = true; ph.hidden = false; };
-    img.src = AVATAR_DIR + f; img.hidden = false; ph.hidden = true;
+    img.src = avatarUrl(v); img.hidden = false; ph.hidden = true;
   } else { img.hidden = true; ph.hidden = false; }
 }
 function refreshSideUser() {
@@ -171,18 +183,60 @@ $('#wish-btn').onclick = async () => {
   $('#wish-btn').disabled = !$('#wish-input').value.trim();
 };
 
-function openAvatarModal() {
-  const grid = $('#avatar-grid');
-  const cur = LS.getItem(avatarKey());
-  grid.innerHTML = AVATARS.length
-    ? AVATARS.map(f => `<button class="avatar-opt ${f === cur ? 'sel' : ''}" data-f="${esc(f)}" title="${esc(f)}"><img src="${AVATAR_DIR}${esc(f)}" alt="${esc(f)}"/></button>`).join('')
-    : '<p class="muted" style="grid-column:1/-1;margin:4px 2px;line-height:1.8">還沒有頭像圖檔。<br/>把圖片放進 <b>web/avatars/</b> 資料夾,再把檔名加進 app.js 上方的 <b>AVATARS</b> 清單。</p>';
-  grid.querySelectorAll('.avatar-opt').forEach(b => b.onclick = () => {
-    LS.setItem(avatarKey(), b.dataset.f);   // 每個帳號各自記住選的頭像
+// 上傳前先在瀏覽器裁成正方形 256×256,檔案小、也不會變形
+function squareImage(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const s = Math.min(img.width, img.height), cv = document.createElement('canvas');
+      cv.width = cv.height = 256;
+      const g = cv.getContext('2d');
+      g.fillStyle = '#fff'; g.fillRect(0, 0, 256, 256);   // 透明背景補白
+      g.drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, 256, 256);
+      resolve(cv.toDataURL('image/jpeg', 0.88));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('無法讀取這張圖片,請換一張 JPG 或 PNG')); };
+    img.src = url;
+  });
+}
+let AVATAR_BUSY = false;
+async function setAvatar(getParams) {
+  if (AVATAR_BUSY) return;
+  AVATAR_BUSY = true;
+  const st = $('#avatar-status'); st.textContent = '儲存中…';
+  try {
+    const p = await getParams(), em = ((USER && USER.email) || 'demo').toLowerCase();
+    if (DEV) {
+      AVATAR_OF[em] = p.dataURL || (p.preset ? 'preset:' + p.preset : '');
+      LS.setItem('avatar2:demo', AVATAR_OF[em]);
+    } else {
+      const body = p.dataURL ? { image: { mime: 'image/jpeg', dataB64: p.dataURL.split(',')[1] } } : p;
+      AVATAR_OF[em] = (await apiPost('saveAvatar', body)).avatar;
+    }
     applyAvatar();
     $('#avatar-modal').hidden = true;
-  });
+  } catch (e) { st.textContent = '更換失敗:' + e.message; }
+  AVATAR_BUSY = false;
+}
+function openAvatarModal() {
+  const grid = $('#avatar-grid'), em = (USER && USER.email) || 'demo', cur = avatarVal(em);
   $('#avatar-modal').hidden = false;
+  if (!canSetAvatar()) { grid.innerHTML = '<p class="muted" style="grid-column:1/-1;margin:4px 2px">加入旅程之後,就可以更換頭像。</p>'; return; }
+  const opt = (sel, attr, title, inner) => `<button class="avatar-opt ${sel ? 'sel' : ''}" ${attr} title="${esc(title)}" aria-label="${esc(title)}">${inner}</button>`;
+  const mine = cur && cur.indexOf('preset:') !== 0;
+  grid.innerHTML = opt(false, 'data-up', '上傳圖片', '<span style="font-size:24px">📷</span>')
+    + (mine ? opt(true, 'data-keep', '目前的頭像', `<img src="${esc(avatarUrl(cur))}" alt=""/>`) : '')
+    + opt(!cur, 'data-pet', '使用小動物', `<span style="font-size:26px">${animalOf(em)}</span>`)
+    + AVATARS.map((f, i) => opt(cur === 'preset:' + f, `data-f="${esc(f)}"`, '預設頭像 ' + (i + 1), `<img src="${AVATAR_DIR}${esc(f)}" alt=""/>`)).join('')
+    + '<p id="avatar-status" class="muted small" style="grid-column:1/-1;margin:4px 2px">點 📷 上傳自己的圖片,新的會取代原本那張。</p>'
+    + '<input id="avatar-file" type="file" accept="image/*" hidden/>';
+  const file = $('#avatar-file');
+  file.onchange = () => { const f = file.files[0]; file.value = ''; if (f) setAvatar(async () => ({ dataURL: await squareImage(f) })); };
+  grid.querySelector('[data-up]').onclick = () => { if (!AVATAR_BUSY) file.click(); };
+  if (mine) grid.querySelector('[data-keep]').onclick = () => { $('#avatar-modal').hidden = true; };
+  grid.querySelector('[data-pet]').onclick = () => setAvatar(async () => ({}));
+  grid.querySelectorAll('[data-f]').forEach(b => b.onclick = () => setAvatar(async () => ({ preset: b.dataset.f })));
 }
 $('#side-avatar').onclick = openAvatarModal;
 $('#avatar-cancel').onclick = () => { $('#avatar-modal').hidden = true; };
@@ -216,7 +270,13 @@ if (window.lottie && window.TOTOP_ANIM) {
 })();
 
 // ---------- 資料來源 ----------
-function homeTrips() { return DEV ? DEMO.trips : (CFG.TRIPS || []); }
+function homeTrips() { return DEV ? DEMO.trips : ((USER && USER.trips) || []); }   // 正式站:後端只回傳自己有參加的旅程
+// 登入後呼叫:記下帳號、旅程、頭像,並清掉這台裝置上「已經沒有權限」的旅程快取
+function setUser(me) {
+  USER = me; AVATAR_OF = me.avatars || {};
+  const keep = homeTrips().map(t => 'tcache2:' + t.spreadsheetId);
+  try { Object.keys(LS).forEach(k => { if (k.indexOf('tcache2:') === 0 && keep.indexOf(k) === -1) LS.removeItem(k); }); } catch (e) {}
+}
 function devClone(id) {
   const c = LS.getItem('demo:' + id); if (c) { try { return JSON.parse(c); } catch (e) {} }
   const t = DEMO.trips.find(x => x.id === id); return t ? JSON.parse(JSON.stringify(t)) : null;
@@ -257,6 +317,11 @@ function showHome() {
         <div class="px">${esc(intro)}</div><button class="btn" data-open="${esc(t.id)}">查看行程 →</button></div>
     </div>`;
   });
+  if (!trips.length) {   // 登入了但沒有旅程:仍可使用許願池
+    $('#add-help').hidden = true;
+    $('#passes').innerHTML = '<p class="add-help">目前沒有你的旅程。請旅伴把你的登入 email 加進名單,再重新整理這一頁。</p>';
+    return;
+  }
   items.push(`<div class="bubble add" id="addbubble"><div class="orb">＋</div><div class="bn">新增行程</div><div class="bd">建立新試算表</div></div>`);
   $('#passes').innerHTML = items.join('<span class="paw" aria-hidden="true">👣</span>');
   $('#passes').querySelectorAll('.bubble:not(.add)').forEach(el => {
@@ -266,7 +331,7 @@ function showHome() {
   });
   $('#addbubble').onclick = () => {
     const el = $('#add-help'); el.hidden = !el.hidden;
-    el.textContent = '新增行程:\n1. 把現有試算表「製作副本」當範本,填入新行程(每日行程記得填「緯度/經度」才會出現在地圖)。\n2. 複製新試算表 ID(網址 /d/ 後那段)。\n3. 加進 config.js 的 TRIPS 清單,重新部署即可。';
+    el.textContent = '新增行程:\n1. 把現有試算表「製作副本」當範本,填入新行程(每日行程記得填「緯度/經度」才會出現在地圖)。\n2. 複製新試算表 ID(網址 /d/ 後那段)。\n3. 在「Trippin 旅程清單」試算表新增一列,填入試算表 ID 和可看的 email,重新整理就會出現。';
   };
 }
 
@@ -413,33 +478,20 @@ function playWishThrow(onDone) {
   }, 110);
 }
 
-// ---------- 許願資料(寫入第一個行程試算表的「願望清單」工作表)----------
-const WISH_SHEET = '願望清單';
-const WISH_HEADERS = ['日期', '內容', '許願人', '是否通過', '是否已完成'];
+// ---------- 許願資料(所有登入的人共用;正式站走後端的 wishes / addWish)----------
 let WISHES = [], WISH_PAGE = 0, WISH_BUSY = false;
-const wishUser = () => (USER && (USER.name || USER.email)) || '訪客';
-const wishSid = () => (CFG.TRIPS && CFG.TRIPS[0] && CFG.TRIPS[0].spreadsheetId) || '';
+const wishUser = () => (USER && (USER.name || USER.email)) || '訪客';   // 只有本機示範用;正式站由後端依登入帳號填
 function nowWishStr() {
   const d = new Date(), p = n => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 async function loadWishes() {
   if (DEV) { try { WISHES = JSON.parse(LS.getItem('wishes')) || []; } catch (e) { WISHES = []; } return; }
-  const d = await apiPost('dump', { spreadsheetId: wishSid() });
-  const sh = (d.sheets || {})[WISH_SHEET];
-  if (!sh) { WISHES = []; return; }
-  const H = sh.headers || [], ix = (n, f) => { const i = H.indexOf(n); return i === -1 ? f : i; };
-  const cD = ix('日期', 0), cC = ix('內容', 1), cU = ix('許願人', 2), cP = ix('是否通過', 3), cF = ix('是否已完成', 4);
-  WISHES = sh.rows.map(r => [r[cD] || '', r[cC] || '', r[cU] || '', r[cP] || '', r[cF] || '']);
+  WISHES = (await apiPost('wishes')).rows || [];
 }
 async function saveWishRow(row) {
   if (DEV) { WISHES.push(row); LS.setItem('wishes', JSON.stringify(WISHES)); return; }
-  const d = await apiPost('dump', { spreadsheetId: wishSid() });   // 先抓最新,避免覆蓋別人剛許的願
-  const sh = (d.sheets || {})[WISH_SHEET] || { headers: WISH_HEADERS, rows: [] };
-  const headers = (sh.headers && sh.headers.filter(h => h).length) ? sh.headers : WISH_HEADERS;
-  const rows = (sh.rows || []).concat([row]);
-  await apiPost('saveSheet', { spreadsheetId: wishSid(), sheetName: WISH_SHEET, headers, rows });
-  WISHES = rows;
+  WISHES = (await apiPost('addWish', { text: row[1] })).rows || [];   // 後端只新增一列,不會動到別人的願望
 }
 
 // ---------- 願望看板(最新在上,每頁 10 筆)----------
@@ -546,7 +598,7 @@ async function loadChiikawa(force) {
         ['5', '其他角色', '甲蟲', '', '基礎', '', '', '', '80x70x50', '', '', '']] };
   } else {
     showLoading();
-    try { CHIIKAWA_DATA = await apiPost('chiikawa', { spreadsheetId: wishSid() }); }
+    try { CHIIKAWA_DATA = await apiPost('chiikawa'); }
     finally { hideLoading(); }
   }
   CK_ITEMS = (CHIIKAWA_DATA.rows || []).map((r, i) => ckFill({ i, r }));
@@ -649,7 +701,7 @@ async function ckFlush() {
   if (!items.length) return;
   CK_SAVING++;
   try {
-    if (!DEV) await apiPost('chiikawaCollect', { spreadsheetId: wishSid(), items });
+    if (!DEV) await apiPost('chiikawaCollect', { items });
     if (CK_SAVING === 1 && !CK_TIMER) ckSetStatus('已儲存 ✔');   // 最後一批存完才顯示
   } catch (e) {
     items.forEach(it => CK_ITEMS.filter(x => x.no === it.no).forEach(x => ckSetGot(x, !it.got)));   // 還原
@@ -714,7 +766,7 @@ function ckOpenForm(x, group) {
         const h = CHIIKAWA_DATA.headers;
         row = isNew ? h.map(n => n === '編號' ? String(Math.max(0, ...CK_ITEMS.map(z => +z.no || 0)) + 1) : (item[n] || '')) : x.r.map((c, j) => item[h[j]] !== undefined ? item[h[j]] : c);
       } else {
-        row = (await apiPost(isNew ? 'chiikawaAdd' : 'chiikawaUpdate', isNew ? { spreadsheetId: wishSid(), item } : { spreadsheetId: wishSid(), no: x.no, item })).row;
+        row = (await apiPost(isNew ? 'chiikawaAdd' : 'chiikawaUpdate', isNew ? { item } : { no: x.no, item })).row;
       }
       ckSyncHeaders(row);
       if (isNew) { const n = { i: CK_ITEMS.length, r: row }; CHIIKAWA_DATA.rows.push(row); CK_ITEMS.push(ckFill(n)); }
@@ -1092,7 +1144,7 @@ function drawSplits() {
 
   // 結算摘要
   const { net, transfers } = computeSettlement(SPLITS);
-  const nameOf = (em) => `<span title="${esc(em)}">${animalOf(em)} ${esc(shortEmail(em))}</span>`;
+  const nameOf = (em) => `<span title="${esc(em)}">${avatarTag(em)} ${esc(shortEmail(em))}</span>`;
   let summaryHtml;
   if (!transfers.length) {
     summaryHtml = '<p class="muted small" style="padding:4px 0">目前沒有待結清的款項。</p>';
@@ -1108,7 +1160,7 @@ function drawSplits() {
     const detail = (sp.shares || []).map(s => {
       const em = String(s.email).toLowerCase();
       const twd = Math.round((Number(s.amount) || 0) * (Number(sp.rate) || 0));
-      const line = `<span class="sp-who">${animalOf(em)} ${esc(shortEmail(em))}</span><span class="sp-share">${(Number(s.amount) || 0).toLocaleString()}(NT$${twd.toLocaleString()})</span>`;
+      const line = `<span class="sp-who">${avatarTag(em)} ${esc(shortEmail(em))}</span><span class="sp-share">${(Number(s.amount) || 0).toLocaleString()}(NT$${twd.toLocaleString()})</span>`;
       if (em === payer) return `<div class="sp-line">${line}<span class="ecat ecat-state">自己</span></div>`;
       const done = !!(sp.settled && sp.settled[em]);
       const canToggle = iAmPayer || em === me;
@@ -1126,7 +1178,7 @@ function drawSplits() {
       : '';
     return `<tr>
       <td class="sp-item">${esc(sp.item || '(未命名)')}<div class="sp-sub muted small">${esc(sp.category || '')}${sp.note ? ' · ' + esc(sp.note) : ''}</div></td>
-      <td class="sp-payer-cell">${animalOf(payer)} ${esc(shortEmail(payer))}${iAmPayer ? '(我)' : ''}</td>
+      <td class="sp-payer-cell">${avatarTag(payer)} ${esc(shortEmail(payer))}${iAmPayer ? '(我)' : ''}</td>
       <td class="num sp-total">NT$${(Number(sp.totalTwd) || Math.round((Number(sp.totalOrig) || 0) * (Number(sp.rate) || 0))).toLocaleString()}</td>
       <td class="sp-detail" data-label="分攤明細">${detail}${thumbs}${picBtn}</td>
       <td class="rowdel">${iAmPayer ? `<button class="delbtn" data-delsplit="${esc(sp.id)}" title="刪除" aria-label="刪除">✕</button>` : ''}</td>
@@ -1160,7 +1212,7 @@ function openSplitModal() {
   const partRows = SPLIT_EMAILS.map(em => { const low = String(em).toLowerCase();
     return `<div class="split-part" data-em="${esc(low)}">
       <input type="checkbox" class="sp-on" checked data-em="${esc(low)}"/>
-      <span class="sp-nm">${animalOf(em)} ${esc(shortEmail(em))} <b class="sp-payer" data-em="${esc(low)}"${low === me ? '' : ' hidden'}>(付款人)</b></span>
+      <span class="sp-nm">${avatarTag(em)} ${esc(shortEmail(em))} <b class="sp-payer" data-em="${esc(low)}"${low === me ? '' : ' hidden'}>(付款人)</b></span>
       <input type="number" min="0" step="0.01" class="sp-amt" data-em="${esc(low)}" placeholder="分攤金額" inputmode="decimal"/>
     </div>`; }).join('');
   const ov = document.createElement('div');
@@ -1505,7 +1557,7 @@ function noteCardHtml(n) {
     <div class="notecard${n.mine ? '' : ' other'}">
       <div class="notehead">
         <span class="notedate">${esc((n.date || '').replace(/^\d{4}-/, ''))}</span>
-        ${NOTES_SCOPE === 'public' ? `<span class="noteauthor" title="${esc(n.author || '')}">${animalOf(n.author)} ${noteAuthorName(n)}</span>` : ''}
+        ${NOTES_SCOPE === 'public' ? `<span class="noteauthor" title="${esc(n.author || '')}">${avatarTag(n.author)} ${noteAuthorName(n)}</span>` : ''}
         ${n.title ? `<span class="notetitle">${esc(n.title)}</span>` : ''}
         ${pub}
         ${n.mine ? `<button class="noteedit-btn" data-nedit="${esc(n.id)}" title="編輯這篇筆記">✎ 編輯</button>
@@ -1544,11 +1596,11 @@ function drawNotes() {
   const mineView = NOTES_SCOPE === 'mine';
   const form = mineView
     ? `<div class="addbar"><button id="n-open" class="btn">✎ 寫筆記</button></div>`
-    : `<p class="notehint muted small">這裡是大家公開的筆記;想新增或修改,切回「${animalOf((USER && USER.email) || '')} 自己的旅行筆記」。你自己的公開筆記在這裡也能編輯。</p>`;
+    : `<p class="notehint muted small">這裡是大家公開的筆記;想新增或修改,切回「${avatarTag((USER && USER.email) || '')} 自己的旅行筆記」。你自己的公開筆記在這裡也能編輯。</p>`;
   $('#content').innerHTML = `
     <div class="section-title">📓 旅遊筆記 <span class="muted small">${mineView ? '(私人筆記只有你自己看得到)' : '(所有人的公開筆記)'}</span></div>
     <div class="seg noteseg">
-      <button id="ns-mine" class="seg-btn ${mineView ? 'active' : ''}">${animalOf((USER && USER.email) || '')} 自己的旅行筆記</button>
+      <button id="ns-mine" class="seg-btn ${mineView ? 'active' : ''}">${avatarTag((USER && USER.email) || '')} 自己的旅行筆記</button>
       <button id="ns-all" class="seg-btn ${mineView ? '' : 'active'}">🌏 大家的旅行筆記</button>
     </div>
     ${form}
@@ -1755,7 +1807,7 @@ function sortedShop() {
     return (b.updatedAt || '').localeCompare(a.updatedAt || '');       // 同組內新→舊
   });
 }
-const shopShortTarget = (t) => String(t || '').indexOf('@') !== -1 ? (animalOf(t) + ' ' + shortEmail(t)) : esc(t);
+const shopShortTarget = (t) => String(t || '').indexOf('@') !== -1 ? (avatarTag(t) + ' ' + esc(shortEmail(t))) : esc(t);
 function shopBadge(type) {
   const cls = type === '送禮' ? 'gift' : (type === '代購' ? 'proxy' : 'self');
   return `<span class="shop-badge ${cls}">${esc(type || '自用')}</span>`;
@@ -1784,7 +1836,7 @@ function targetPickerInner(pfx) {
   const sel = SHOP_TSEL[pfx] || [];
   const on = (em) => sel.some(s => shopTargetSame(s, em));
   const roster = SHOP_EMAILS.map(em =>
-    `<label class="shop-tgt-opt${on(em) ? ' on' : ''}"><input type="checkbox" data-tgtem="${esc(em)}"${on(em) ? ' checked' : ''}/><span>${animalOf(em)} ${esc(shortEmail(em))}</span></label>`).join('');
+    `<label class="shop-tgt-opt${on(em) ? ' on' : ''}"><input type="checkbox" data-tgtem="${esc(em)}"${on(em) ? ' checked' : ''}/><span>${avatarTag(em)} ${esc(shortEmail(em))}</span></label>`).join('');
   const customs = sel.filter(s => !SHOP_EMAILS.some(em => shopTargetSame(em, s)));
   const chips = customs.map(s =>
     `<span class="shop-tgt-chip">${esc(s)}<button type="button" data-tgtdel="${esc(s)}" title="移除">✕</button></span>`).join('');
@@ -1861,7 +1913,7 @@ function shopCardHtml(it) {
         <div class="shophead">
           <span class="shoptitle">${esc(it.name)}</span>
           ${shopBadge(it.type)}
-          ${SHOP_SCOPE === 'public' ? `<span class="noteauthor" title="${esc(it.author || '')}">${animalOf(it.author)} ${it.mine ? '我' : esc(shortEmail(it.author))}</span>` : ''}
+          ${SHOP_SCOPE === 'public' ? `<span class="noteauthor" title="${esc(it.author || '')}">${avatarTag(it.author)} ${it.mine ? '我' : esc(shortEmail(it.author))}</span>` : ''}
           ${pub}
         </div>
         ${meta ? `<div class="shop-meta muted small">${meta}</div>` : ''}
@@ -1907,7 +1959,7 @@ function drawShopping() {
   const mineView = SHOP_SCOPE === 'mine';
   const form = mineView
     ? `<div class="addbar"><button id="s-open" class="btn">＋ 新增商品</button></div>`
-    : `<p class="notehint muted small">這裡是大家公開的購物清單;想新增或修改,切回「${animalOf(myEmail())} 自己的購物清單」。你自己公開的項目在這裡也能編輯。</p>`;
+    : `<p class="notehint muted small">這裡是大家公開的購物清單;想新增或修改,切回「${avatarTag(myEmail())} 自己的購物清單」。你自己公開的項目在這裡也能編輯。</p>`;
   const unbought = list.filter(x => !x.bought), bought = list.filter(x => x.bought);
   const listHtml = list.length
     ? unbought.map(shopCardHtml).join('')
@@ -1916,7 +1968,7 @@ function drawShopping() {
   $('#content').innerHTML = `
     <div class="section-title">🛒 購物清單 <span class="muted small">${mineView ? '(私人項目只有你自己看得到)' : '(所有人的公開項目)'}</span></div>
     <div class="seg noteseg">
-      <button id="ss-mine" class="seg-btn ${mineView ? 'active' : ''}">${animalOf(myEmail())} 自己的購物清單</button>
+      <button id="ss-mine" class="seg-btn ${mineView ? 'active' : ''}">${avatarTag(myEmail())} 自己的購物清單</button>
       <button id="ss-all" class="seg-btn ${mineView ? '' : 'active'}">🌏 大家的購物清單</button>
     </div>
     ${form}
@@ -2202,14 +2254,14 @@ async function loadNotifyEmails() {
   const d = await apiPost('notifyEmails', { spreadsheetId: TRIP.spreadsheetId });
   return d.emails || [];
 }
-// 收件人區塊(白名單勾選 + 全選 + 測試信箱),通知信/搶票說明共用
+// 收件人區塊(旅程名單勾選 + 全選 + 測試信箱),通知信/搶票說明共用
 function recipientBlockHtml(emails) {
   return `
-      <div class="nmodal-sec">收件人(白名單全員):</div>
+      <div class="nmodal-sec">收件人(這趟旅程的成員):</div>
       <label class="notetog nm-all"><input id="nm-all" type="checkbox"/> 全選</label>
       <div class="nmodal-list">${emails.map(em =>
-        `<label class="notetog"><input type="checkbox" class="nm-to" value="${esc(em)}"/> ${animalOf(em)} ${esc(em)}</label>`).join('')}</div>
-      <div class="nmodal-sec">測試寄送(白名單以外,逗號分隔,最多5個):</div>
+        `<label class="notetog"><input type="checkbox" class="nm-to" value="${esc(em)}"/> ${avatarTag(em)} ${esc(em)}</label>`).join('')}</div>
+      <div class="nmodal-sec">測試寄送(名單以外,逗號分隔,最多5個):</div>
       <input id="nm-extra" placeholder="例:test1@gmail.com, test2@gmail.com"/>`;
 }
 // 名單載入中的小轉圈(取代全頁 loading)
@@ -2344,7 +2396,7 @@ function openTicketModal() {
   };
 }
 
-// ---------- 管理員:寄通知信(收件人=登入白名單,勾選寄送)----------
+// ---------- 管理員:寄通知信(收件人=這趟旅程的名單,勾選寄送)----------
 function openNotifyModal() {
   const ov = document.createElement('div');
   ov.className = 'nmodal';
@@ -2548,7 +2600,8 @@ async function apiRaw(action, params) {
 }
 async function apiPost(action, params) { return apiRaw(action, params); }
 function startLogin() {
-  const gate = $('#login-gate'); if (gate) gate.hidden = false;
+  const gate = $('#login-gate');
+  if (gate) { gate.hidden = false; gate.querySelector('p').textContent = '請用 Google 帳號登入(＊゜ー゜)b'; }   // 現在任何 Google 帳號都能登入
   if (!CFG.GOOGLE_CLIENT_ID) { showLoginErr('尚未設定 GOOGLE_CLIENT_ID(請編輯 config.js)'); return; }
   (function init() {
     if (!(window.google && google.accounts && google.accounts.id)) return setTimeout(init, 200);
@@ -2561,7 +2614,8 @@ function showLoginErr(msg) { const e = $('#login-err'); if (e) { e.hidden = fals
 async function onCredential(resp) {
   ID_TOKEN = resp.credential;
   try {
-    USER = await apiPost('me', {});        // 後端驗證 Google 憑證 + 白名單,並回傳一週有效的 session
+    setUser(await apiPost('me', {}));      // 後端驗證 Google 憑證,回傳一週有效的 session 和自己的旅程
+    if (location.search) history.replaceState(null, '', location.pathname + location.hash);   // 拿掉 ?login=1
     ID_TOKEN = null;                       // 已換到 session,Google 的短命憑證就不留了
     $('#login-gate').hidden = true;
     const err = $('#login-err'); if (err) err.hidden = true;
@@ -2576,12 +2630,12 @@ async function onCredential(resp) {
 // ---------- 啟動 ----------
 async function boot() {
   showLoading();
-  if (DEV) { USER = { email: 'demo@local', name: '本機示範' }; try { await restoreFromHash(); } finally { hideLoading(); } return; }
+  if (DEV) { USER = { email: 'demo@local', name: '本機示範' }; AVATAR_OF = { 'demo@local': LS.getItem('avatar2:demo') || '' }; try { await restoreFromHash(); } finally { hideLoading(); } return; }
   const saved = loadSession();
   if (saved) {
     SESSION = saved;
     try {
-      USER = await apiPost('me', {});      // 憑證還有效就直接進去,不必再經過 Google
+      setUser(await apiPost('me', {}));    // 憑證還有效就直接進去,不必再經過 Google
       const g = $('#login-gate'); if (g) g.hidden = true;
       try { await restoreFromHash(); } finally { hideLoading(); }
       return;
@@ -2592,6 +2646,8 @@ async function boot() {
     }
   }
   try { LS.removeItem('idt'); } catch (e) {}   // 清掉舊版存的 Google 憑證
+  // 沒登入:一般進站先看公開預設頁;按了登入(?login=1)或從通知信連結(#…)進來才直接顯示登入畫面
+  if (!saved && !location.hash && !/[?&]login=1/.test(location.search)) { location.replace('landing.html'); return; }
   hideLoading();   // 進登入畫面時收掉遮罩
   startLogin();
 }

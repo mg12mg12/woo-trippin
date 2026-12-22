@@ -1,0 +1,381 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
+<title>Trippin · 和旅伴一起規劃行程</title>
+<meta name="description" content="行程、地圖、筆記、行李和拆帳,和旅伴放在同一個地方。"/>
+<link rel="icon" href="image/favicon.ico" sizes="any"/>
+<link rel="icon" type="image/png" sizes="32x32" href="image/icon-32.png"/>
+<link rel="apple-touch-icon" sizes="180x180" href="image/icon-180.png"/>
+<meta name="theme-color" content="#2f5a3a"/>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=DotGothic16&display=swap" rel="stylesheet"/>
+<link rel="stylesheet" href="styles.css"/>
+<style>
+/* 公開預設頁專用樣式(一律 lp- 開頭,不影響主站);顏色、按鈕、像素框沿用 styles.css */
+main.wrap{overflow-x:clip}
+.lp-top .brand{margin-left:0}
+a.btn{display:inline-block;text-decoration:none}
+.lp-intro{max-width:620px;margin:0 auto;text-align:center;padding:12px 0 8px}
+.lp-intro h2{font-size:clamp(20px,4vw,26px);font-weight:400;color:var(--green-d);margin:0 0 12px}
+.lp-intro p{margin:0 0 12px;font-size:16px;line-height:1.9}
+.lp-intro .btn{margin-top:8px;font-size:16px;padding:10px 24px}
+.lp-how{text-align:center;font-size:20px;font-weight:400;color:var(--green-d);margin:64px 0 14px}
+
+/* 步驟卡 */
+.lp-card{display:grid;grid-template-columns:1fr 1fr;align-items:stretch;background:var(--panel);border:2px solid var(--line);box-shadow:4px 4px 0 var(--shadow)}
+.lp-art{position:relative;height:280px;overflow:hidden;background:var(--green-l);display:flex;align-items:center;justify-content:center;border-right:2px solid var(--line)}
+.lp-step.r .lp-art{order:2;border-right:0;border-left:2px solid var(--line)}
+.lp-txt{padding:24px 28px;align-self:center}
+.lp-no{display:inline-block;font-family:var(--px);font-size:14px;line-height:1;color:var(--ink);background:var(--gold);border:2px solid var(--line);padding:9px 8px 7px 10px}
+.lp-txt h3{font-size:20px;font-weight:400;color:var(--green-d);margin:14px 0 8px;line-height:1.5}
+.lp-txt p{margin:0;font-size:15px;line-height:1.9}
+
+/* 虛線:x 走平滑 S 形、y 等速,小狗的 left/top 用同一條曲線,所以會剛好踩在線上 */
+.lp-conn{position:relative;height:210px}
+.lp-conn svg{position:absolute;inset:0;width:100%;height:100%;display:block}
+.lp-conn path{fill:none;stroke:var(--green);stroke-width:5;stroke-dasharray:12 12;vector-effect:non-scaling-stroke}
+.lp-dog{position:absolute;width:170px;height:170px;margin:-105px 0 0 -56px;pointer-events:none;
+  background:url('image/dog_idle_4x2.png') 0 0/400% 200% no-repeat;image-rendering:pixelated}
+.lp-conn{--x0:50%;--x1:25%}
+.lp-conn.lr{--x0:25%;--x1:75%}
+.lp-conn.rl{--x0:75%;--x1:25%}
+.lp-conn.mid{--x0:25%;--x1:50%}
+
+.lp-end{padding-bottom:8vh}
+.lp-end .lp-card{display:block;text-align:center;padding:32px 20px;max-width:480px;margin:0 auto}
+.lp-end h2{font-size:22px;font-weight:400;color:var(--green-d);margin:0 0 16px}
+.lp-end .btn{font-size:16px;padding:10px 24px}
+
+/* ---- 滾一下播一段 ----
+   頁尾 JS 只負責切換 class:.walk 走路中、.on 已出現、.cur 小狗目前在這條線上。
+   往上滾時拿掉 .on,同一組 transition 會倒著播。想調快慢:改這裡的 --walk / --back 即可。 */
+:root{--walk:2s;--back:.9s;--pop:.45s}
+.lp-dog{opacity:0}
+@keyframes lp-hop{0%,100%{translate:0 0}50%{translate:0 -7px}}
+.lp-js .lp-conn{--t:var(--back)}
+.lp-js .lp-conn.on{--t:var(--walk)}
+.lp-js .lp-conn svg{clip-path:inset(0 0 100% 0);transition:clip-path var(--t) linear}
+.lp-js .lp-conn.on svg{clip-path:inset(0 0 0 0)}
+.lp-js .lp-dog{left:var(--x0);top:0;transform-origin:33% 62%;
+  transition:left var(--t) cubic-bezier(.3333,0,.6667,1),top var(--t) linear,opacity .2s}
+.lp-js .lp-conn.on .lp-dog{left:var(--x1);top:100%}
+.lp-js .lp-conn.cur .lp-dog{opacity:1}
+.lp-js .lp-conn.walk .lp-dog{animation:lp-hop .32s steps(2,jump-none) infinite}
+.lp-js .lp-conn.left .lp-dog{scale:-1 1}
+.lp-js .lp-card{opacity:0;transform:translateY(28px);transition:opacity var(--pop),transform var(--pop) ease-out}
+.lp-js .on>.lp-card{opacity:1;transform:none}
+/* 直接跳到某一步(拖捲軸、按 End)時不播走路 */
+.lp-js .lp-skip svg,.lp-js .lp-skip .lp-dog{transition:none}
+
+/* ---- 各步驟插圖 ---- */
+.lp-login{background:var(--panel);border:2px solid var(--line);box-shadow:4px 4px 0 var(--shadow);padding:20px 22px;text-align:center}
+.lp-login .login-logo{margin-bottom:12px}
+.lp-gbtn{background:#1a73e8;color:#fff;font-size:14px;padding:7px 14px;border:2px solid var(--line)}
+.lp-faces{display:flex;justify-content:center;gap:8px;margin-top:16px}
+.lp-faces img{width:44px;height:44px;border-radius:50%;border:2px solid var(--line);background:#fff}
+
+.lp-trips{display:flex;gap:28px;text-align:center}
+.lp-trips .orb{width:112px;height:112px}
+.lp-trips .bn{margin-top:10px}
+
+.lp-map{position:absolute;inset:0;width:100%;height:100%}
+.lp-pin{position:absolute;width:58px;height:66px;margin:-66px 0 0 -29px;background:url('pins/pin-summer.png') center/contain no-repeat}
+.lp-pin b{position:absolute;left:0;right:0;top:13px;text-align:center;font:400 11px/1 var(--px);line-height:22px;color:#fff}
+
+.lp-tools{width:min(290px,88%)}
+.lp-tabs{display:flex;justify-content:space-between;margin-bottom:16px}
+.lp-tabs span{width:54px;height:54px;background:var(--panel);border:2px solid var(--line);box-shadow:3px 3px 0 var(--shadow);display:flex;align-items:center;justify-content:center;font-size:24px}
+.lp-tabs span.on{background:var(--green);box-shadow:none;transform:translate(3px,3px)}
+.lp-list{background:var(--panel);border:2px solid var(--line);box-shadow:3px 3px 0 var(--shadow);padding:8px 14px;font-size:14px}
+.lp-list div{display:flex;align-items:center;gap:10px;padding:5px 0}
+.lp-list i{width:16px;height:16px;border:2px solid var(--line);background:#fff;flex:0 0 auto}
+.lp-list .ok i{background:var(--green);box-shadow:inset 0 0 0 2px #fff}
+.lp-list .ok{color:var(--muted)}
+
+.lp-wish{background:url('image/landing-fountain.png') center/cover no-repeat;image-rendering:pixelated}
+.lp-wish .lp-pup{position:absolute;left:-4%;bottom:-88px;width:300px;height:300px;background:url('image/dog_idle_4x2.png') 0 0/400% 200% no-repeat;animation:lp-idle 1.9s step-end infinite}
+.lp-wish .lp-say{position:absolute;right:16px;top:16px;background:var(--panel);border:2px solid var(--line);padding:6px 12px;font-size:14px}
+@keyframes lp-idle{0%{background-position:0 0}12.5%{background-position:33.333% 0}25%{background-position:66.667% 0}37.5%{background-position:100% 0}
+  50%{background-position:0 100%}62.5%{background-position:33.333% 100%}75%{background-position:66.667% 100%}87.5%{background-position:100% 100%}}
+@media(prefers-reduced-motion:reduce){.lp-pup{animation:none!important}}
+
+@media(max-width:640px){
+  .lp-card{display:block}
+  .lp-art,.lp-step.r .lp-art{height:230px;border:0;border-bottom:2px solid var(--line)}
+  .lp-txt{padding:18px 18px 22px}
+  .lp-conn{height:170px}
+  .lp-how{margin-top:48px}
+}
+</style>
+</head>
+<body>
+<header class="topbar lp-top">
+  <div class="brand"><span>TRIPPIN</span></div>
+  <a class="btn" href="index.html?login=1">登入</a>
+</header>
+
+<main class="wrap">
+  <div class="hero" id="hero">
+    <img class="hero-img" id="hero-img" alt=""/>
+    <div class="hero-txt">
+      <h1>和旅伴一起規劃行程</h1>
+      <p>想去哪,就去哪٩(๑•̀ω•́๑)۶</p>
+    </div>
+  </div>
+
+  <section class="lp-intro">
+    <h2>TRIPPIN 是什麼?</h2>
+    <p>一個給旅伴共用的行程網站。每天去哪裡、怎麼搭車、要帶什麼、錢怎麼分,都放在同一個地方。</p>
+    <p>每趟旅程只有同行的人看得到。</p>
+    <a class="btn" href="index.html?login=1">登入看我的旅程</a>
+  </section>
+
+  <h2 class="lp-how">怎麼使用</h2>
+
+  <div class="lp-conn" aria-hidden="true"><svg viewBox="0 0 100 90" preserveAspectRatio="none"><path d="M50 0 C50 30 25 60 25 90"/></svg><div class="lp-dog"></div></div>
+  <section class="lp-step"><div class="lp-card">
+    <div class="lp-art" aria-hidden="true">
+      <div class="lp-login">
+        <div class="login-logo">▶ TRIPPIN</div>
+        <div class="lp-gbtn">使用 Google 帳號登入</div>
+        <div class="lp-faces"><img src="avatars/1-removebg-preview.png" alt=""/><img src="avatars/2-removebg-preview.png" alt=""/><img src="avatars/3-removebg-preview.png" alt=""/></div>
+      </div>
+    </div>
+    <div class="lp-txt"><span class="lp-no">1</span><h3>用 Google 帳號登入</h3>
+      <p>不用另外註冊。請用旅伴幫你加入名單的那個 email 登入。</p></div>
+  </div></section>
+
+  <div class="lp-conn lr" aria-hidden="true"><svg viewBox="0 0 100 90" preserveAspectRatio="none"><path d="M25 0 C25 30 75 60 75 90"/></svg><div class="lp-dog"></div></div>
+  <section class="lp-step r"><div class="lp-card">
+    <div class="lp-art" aria-hidden="true">
+      <div class="lp-trips">
+        <div><div class="orb"><svg viewBox="0 0 16 16" shape-rendering="crispEdges"><rect width="16" height="16" fill="#d9f3ec"/><rect x="12" y="2" width="3" height="3" fill="#ffc857"/><path d="M2 3h3v1H2zM3 2h2v1H3zM6 6h1v1H6zM7 5h2v1H7zM9 6h1v1H9z" fill="#fff"/><path d="M0 10h16v6H0zM3 9h3v1H3zM10 9h3v1h-3z" fill="#19b89a"/><rect y="13" width="16" height="3" fill="#0c7d70"/></svg><span class="code">KIX</span></div><div class="bn">大阪行程</div></div>
+        <div><div class="orb"><svg viewBox="0 0 16 16" shape-rendering="crispEdges"><rect width="16" height="16" fill="#ffe6dd"/><rect x="12" y="2" width="3" height="3" fill="#ffd27a"/><path d="M2 3h3v1H2zM3 2h2v1H3zM6 6h1v1H6zM7 5h2v1H7zM9 6h1v1H9z" fill="#fff"/><path d="M0 10h16v6H0zM3 9h3v1H3zM10 9h3v1h-3z" fill="#ff7a5c"/><rect y="13" width="16" height="3" fill="#e0563a"/></svg><span class="code">CTS</span></div><div class="bn">北海道行程</div></div>
+      </div>
+    </div>
+    <div class="lp-txt"><span class="lp-no">2</span><h3>選一趟旅程</h3>
+      <p>首頁會列出你有參加的旅程,點一下就能打開。每個人看到的旅程不一定一樣。</p></div>
+  </div></section>
+
+  <div class="lp-conn rl" aria-hidden="true"><svg viewBox="0 0 100 90" preserveAspectRatio="none"><path d="M75 0 C75 30 25 60 25 90"/></svg><div class="lp-dog"></div></div>
+  <section class="lp-step"><div class="lp-card">
+    <div class="lp-art" aria-hidden="true">
+      <svg class="lp-map" viewBox="0 0 44 28" preserveAspectRatio="xMidYMid slice" shape-rendering="crispEdges">
+        <rect width="44" height="28" fill="#cfe8c9"/>
+        <path d="M0 20h8v2h9v2h10v-2h8v-3h9v9H0z" fill="#8fd0ea"/>
+        <path d="M4 3h8v5H4zM29 4h9v4h-9z" fill="#9fd3a0"/>
+        <path d="M0 11h44v1H0zM19 0h1v23h-1zM33 8h1v12h-1z" fill="#fff"/>
+        <path d="M9 17 L22 10 L35 17" fill="none" stroke="#2f9e82" stroke-width=".7" stroke-dasharray="1.4 1.2" shape-rendering="auto"/>
+      </svg>
+      <div class="lp-pin" style="left:20%;top:61%"><b>1</b></div>
+      <div class="lp-pin" style="left:50%;top:36%"><b>2</b></div>
+      <div class="lp-pin" style="left:80%;top:61%"><b>3</b></div>
+    </div>
+    <div class="lp-txt"><span class="lp-no">3</span><h3>看每日行程和地圖</h3>
+      <p>行程照時間排好,地點也會依順序標在地圖上。點圖釘可以跳到當天的行程。</p></div>
+  </div></section>
+
+  <div class="lp-conn lr" aria-hidden="true"><svg viewBox="0 0 100 90" preserveAspectRatio="none"><path d="M25 0 C25 30 75 60 75 90"/></svg><div class="lp-dog"></div></div>
+  <section class="lp-step r"><div class="lp-card">
+    <div class="lp-art" aria-hidden="true">
+      <div class="lp-tools">
+        <div class="lp-tabs"><span class="on">🧳</span><span>🛒</span><span>📓</span><span>💸</span></div>
+        <div class="lp-list"><div class="ok"><i></i>護照</div><div class="ok"><i></i>行動電源</div><div><i></i>轉接頭</div></div>
+      </div>
+    </div>
+    <div class="lp-txt"><span class="lp-no">4</span><h3>打包、購物、筆記、拆帳</h3>
+      <p>行李帶了就打勾,想買的先記下來。筆記可以附照片,一起花的錢也能算好每個人要付多少。</p></div>
+  </div></section>
+
+  <div class="lp-conn rl" aria-hidden="true"><svg viewBox="0 0 100 90" preserveAspectRatio="none"><path d="M75 0 C75 30 25 60 25 90"/></svg><div class="lp-dog"></div></div>
+  <section class="lp-step"><div class="lp-card">
+    <div class="lp-art lp-wish" aria-hidden="true"><div class="lp-pup"></div><div class="lp-say">心願已送達</div></div>
+    <div class="lp-txt"><span class="lp-no">5</span><h3>到許願池許願</h3>
+      <p>想要什麼新功能,就投一枚硬幣許願。登入後就能用,看板上也看得到大家的願望。</p></div>
+  </div></section>
+
+  <div class="lp-conn mid" aria-hidden="true"><svg viewBox="0 0 100 90" preserveAspectRatio="none"><path d="M25 0 C25 30 50 60 50 90"/></svg><div class="lp-dog"></div></div>
+  <section class="lp-end"><div class="lp-card">
+    <h2>準備出發了嗎?</h2>
+    <a class="btn" href="index.html?login=1">登入看我的旅程</a>
+  </div></section>
+</main>
+
+<footer class="footer">
+  <div class="footer-scene" aria-hidden="true">
+    <svg viewBox="0 0 1440 200" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">
+      <!-- 太陽(像素方塊)-->
+      <rect x="1150" y="22" width="36" height="36" fill="#ffc857"/>
+      <rect x="1142" y="34" width="8" height="12" fill="#ffc857"/><rect x="1186" y="34" width="8" height="12" fill="#ffc857"/>
+      <rect x="1162" y="12" width="12" height="8" fill="#ffc857"/><rect x="1162" y="60" width="12" height="8" fill="#ffc857"/>
+      <!-- 雲(白色像素塊)-->
+      <rect x="150" y="42" width="76" height="14" fill="#ffffff" opacity=".9"/><rect x="172" y="30" width="42" height="14" fill="#ffffff" opacity=".9"/>
+      <rect x="560" y="24" width="64" height="12" fill="#ffffff" opacity=".75"/><rect x="578" y="14" width="34" height="12" fill="#ffffff" opacity=".75"/>
+      <rect x="940" y="48" width="70" height="13" fill="#ffffff" opacity=".85"/><rect x="960" y="37" width="38" height="13" fill="#ffffff" opacity=".85"/>
+      <!-- 航線 + 小飛機 -->
+      <path d="M40 100 Q 380 34 720 86 T 1360 58" fill="none" stroke="#ffc857" stroke-width="4" stroke-dasharray="10 12" stroke-linecap="round" opacity=".9"/>
+      <text x="1352" y="60" font-size="30" fill="#0c7d70">✈</text>
+      <!-- 後排山(主題色 亮)-->
+      <path d="M0 130 L120 70 L200 110 L300 45 L400 115 L520 65 L640 125 L760 60 L880 115 L1000 50 L1120 118 L1240 75 L1360 120 L1440 90 L1440 200 L0 200 Z" fill="#19b89a"/>
+      <!-- 前排山 + 樹(主題色 暗)-->
+      <path d="M0 160 L100 120 L180 150 L260 105 L360 155 L480 115 L600 158 L720 112 L840 155 L960 120 L1080 158 L1200 118 L1320 152 L1440 128 L1440 200 L0 200 Z" fill="#0c7d70"/>
+      <path d="M130 155 l24 -34 l24 34 z M140 138 l14 -22 l14 22 z
+               M410 152 l22 -30 l22 30 z M419 136 l13 -20 l13 20 z
+               M655 158 l26 -38 l26 38 z M666 138 l15 -24 l15 24 z
+               M880 152 l22 -32 l22 32 z M889 135 l13 -21 l13 21 z
+               M1230 150 l24 -34 l24 34 z M1240 133 l14 -22 l14 22 z" fill="#0c7d70"/>
+    </svg>
+  </div>
+  <div class="footer-body">
+    <div class="f-brand"><span class="logo">▶</span> TRIPPIN</div>
+    <div class="f-note">想去哪，就去哪٩(๑•̀ω•́๑)۶</div>
+    <div class="f-copy">© 2026 TRIPPIN · POWERED BY GOOGLE SHEETS</div>
+  </div>
+</footer>
+
+<script>
+// 首頁背景跟主站一樣依季節切換
+(function () {
+  var m = new Date().getMonth() + 1;
+  var s = m >= 3 && m <= 5 ? 'spring' : m >= 6 && m <= 8 ? 'summer' : m >= 9 && m <= 11 ? 'autumn' : 'winter';
+  var desk = { spring: 'spring-d', summer: 'summer-d', autumn: 'fall-d', winter: 'winter-d' }[s];
+  var mq = window.matchMedia('(min-width:761px)'), img = document.getElementById('hero-img');
+  function set() { img.src = 'bg/' + (mq.matches ? desk : s) + '.png'; }
+  set();
+  if (mq.addEventListener) mq.addEventListener('change', set);
+  document.getElementById('hero').classList.add('s-' + s);
+})();
+// 滾一下播一段:小狗走完虛線 → 下一步出現;往上滾則倒著播、上一步留下
+(function () {
+  if (window.matchMedia('(prefers-reduced-motion:reduce)').matches) return;   // 使用者關閉動態效果:全部直接顯示、正常捲動
+  var root = document.documentElement;
+  root.classList.add('lp-js');
+  if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+  var conns = [].slice.call(document.querySelectorAll('.lp-conn'));
+  var steps = [].slice.call(document.querySelectorAll('.lp-step,.lp-end'));
+  var LAST = steps.length, cur = 0, busy = false, doneAt = 0, lastWheel = 0;
+  var intro = document.querySelector('.lp-intro .btn'), bar = document.querySelector('.topbar');
+
+  function ms(name) {
+    var v = getComputedStyle(root).getPropertyValue(name).trim();
+    return parseFloat(v) * (/ms$/.test(v) ? 1 : 1000);
+  }
+  function wait(t) { return new Promise(function (r) { setTimeout(r, t); }); }
+  function maxY() { return root.scrollHeight - innerHeight; }
+  // 每一段停下來的捲動位置:虛線+卡片置中;放不下就讓卡片底部貼齊畫面底部
+  function targetY(n) {
+    var y = window.scrollY;
+    if (n === 0) return Math.max(0, intro.getBoundingClientRect().bottom + y - 100 - innerHeight);   // 只差一點點沒露出來就不用先捲,第一下直接開始
+    var top = conns[n - 1].getBoundingClientRect().top + y;
+    var card = steps[n - 1].firstElementChild, bottom = steps[n - 1].getBoundingClientRect().top + y + card.offsetHeight;
+    var barH = bar.offsetHeight, room = innerHeight - barH, need = bottom - top;
+    var t = need + 24 <= room ? top - barH - (room - need) / 2 : bottom + 16 - innerHeight;
+    if (n === LAST && bottom - card.offsetHeight - maxY() > barH) t = maxY();   // 最後一段連頁尾一起露出來
+    return Math.max(0, Math.min(maxY(), t));
+  }
+  function scrollToY(to, dur) {
+    return new Promise(function (done) {
+      var from = window.scrollY, t0 = performance.now();
+      (function frame(now) {
+        var p = Math.max(0, Math.min(1, (now - t0) / dur)), e = p < .5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+        window.scrollTo(0, from + (to - from) * e);
+        if (p < 1) requestAnimationFrame(frame); else done();
+      })(t0);
+    });
+  }
+  // 面向:照這條線實際的左右方向,倒著走就反過來
+  function face(c, back) {
+    var s = getComputedStyle(c), left = parseFloat(s.getPropertyValue('--x1')) < parseFloat(s.getPropertyValue('--x0'));
+    c.classList.toggle('left', left !== back);
+  }
+  function setCur(n) { conns.forEach(function (c, i) { c.classList.toggle('cur', i === n - 1); }); }
+
+  async function go(n) {
+    if (busy || n < 0 || n > LAST || n === cur) return;
+    busy = true;
+    var c, s;
+    if (n > cur) {
+      c = conns[n - 1]; s = steps[n - 1];
+      face(c, false); setCur(n);
+      c.classList.add('on', 'walk');
+      await Promise.all([scrollToY(targetY(n), ms('--walk') * .75), wait(ms('--walk'))]);
+      c.classList.remove('walk');
+      s.classList.add('on');
+      await wait(ms('--pop'));
+    } else {
+      c = conns[cur - 1]; s = steps[cur - 1];
+      s.classList.remove('on');
+      await wait(ms('--pop') * .6);
+      face(c, true);
+      c.classList.add('walk'); c.classList.remove('on');
+      await Promise.all([scrollToY(targetY(n), ms('--back')), wait(ms('--back'))]);
+      c.classList.remove('walk');
+      if (n) face(conns[n - 1], false);
+      setCur(n);
+    }
+    cur = n; busy = false; doneAt = performance.now();
+  }
+  // 不經過滾輪的移動(拖捲軸、Tab 跳到按鈕、Home/End):直接切到該段
+  function jump(n) {
+    conns.forEach(function (c, i) {
+      c.classList.add('lp-skip'); c.classList.toggle('on', i < n); face(c, false);
+      c.offsetWidth; c.classList.remove('lp-skip');
+    });
+    steps.forEach(function (s, i) { s.classList.toggle('on', i < n); });
+    setCur(n); cur = n;
+  }
+  // 第一段上方、最後一段下方若還有內容沒露出來,交還給瀏覽器正常捲動
+  function native(dir) {
+    if (busy) return false;
+    if (cur === 0) return dir < 0 || window.scrollY < targetY(0) - 2;
+    if (cur === LAST) return dir > 0 || window.scrollY > targetY(LAST) + 2;
+    return false;
+  }
+
+  addEventListener('wheel', function (e) {
+    if (e.ctrlKey || !e.deltaY) return;                     // Ctrl+滾輪 = 縮放
+    var dir = e.deltaY > 0 ? 1 : -1, now = performance.now(), gap = now - lastWheel;
+    lastWheel = now;
+    if (native(dir)) return;
+    e.preventDefault();
+    // 觸控板放手後還會送一陣慣性事件,不能算成下一次
+    if (busy || (gap < 120 && now - doneAt < 700)) return;
+    go(cur + dir);
+  }, { passive: false });
+
+  var ty = null, used = false;
+  addEventListener('touchstart', function (e) { ty = e.touches.length === 1 ? e.touches[0].clientY : null; used = false; }, { passive: true });
+  addEventListener('touchmove', function (e) {
+    if (ty === null || e.touches.length !== 1) return;      // 兩指縮放不攔
+    var d = ty - e.touches[0].clientY;
+    if (!d) return;
+    if (!used && native(d > 0 ? 1 : -1)) return;
+    if (e.cancelable) e.preventDefault();
+    if (used || busy || Math.abs(d) < 30) return;
+    used = true;                                            // 一次滑動只算一段
+    go(cur + (d > 0 ? 1 : -1));
+  }, { passive: false });
+
+  addEventListener('keydown', function (e) {
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    var k = e.key, dir = k === 'ArrowDown' || k === 'PageDown' || (k === ' ' && !e.shiftKey) ? 1
+      : k === 'ArrowUp' || k === 'PageUp' || k === ' ' ? -1 : 0;
+    if (!dir || native(dir)) return;
+    e.preventDefault();
+    go(cur + dir);
+  });
+
+  addEventListener('scroll', function () {
+    if (busy) return;
+    var y = window.scrollY, n = 0;
+    for (var i = 1; i <= LAST; i++) if (y >= targetY(i) - 120) n = i;
+    if (n !== cur) jump(n);
+  }, { passive: true });
+  addEventListener('resize', function () { if (!busy && cur) window.scrollTo(0, targetY(cur)); });
+})();
+</script>
+</body>
+</html>
